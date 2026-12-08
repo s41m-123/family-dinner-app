@@ -125,6 +125,17 @@
   .muted { color: #888; font-size: .85rem; text-align: center; }
   .flex { display: flex; gap: 8px; }
   .flex input { flex: 1; }
+  input[type="date"] { flex: 1; padding: 12px; font-size: 1rem; border: 1px solid #ccc; border-radius: 8px; background: #fff; min-height: 48px; }
+  .date-row button { min-width: 52px; font-size: 1.1rem; }
+  .chips { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+  .chips button { min-height: 40px; }
+  .notvoted { margin-top: 8px; font-size: .9rem; color: #888; }
+  .copy-btn { margin-top: 10px; min-height: 44px; }
+  .copy-btn::before { content: none !important; }
+  .card-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  button.small { min-height: 40px; font-size: .85rem; padding: 6px 12px; }
+  button.small::before { content: none !important; }
+  button.danger { color: #c92a2a; border-color: #ffc9c9; }
 </style>
 </head>
 <body>
@@ -149,13 +160,28 @@
   <section id="app" class="hidden">
     <div id="modeBanner"></div>
 
+    <div class="card date-nav">
+      <div class="flex date-row">
+        <button id="prevDayBtn" aria-label="前の日">◀</button>
+        <input type="date" id="dateInput">
+        <button id="nextDayBtn" aria-label="次の日">▶</button>
+      </div>
+      <div class="chips">
+        <button id="todayBtn">今日</button>
+        <button id="tomorrowBtn">明日</button>
+        <span class="muted" id="dateHint"></span>
+      </div>
+    </div>
+
     <div class="card total">
-      <div>今日の合計</div>
+      <div id="totalDateLabel">今日の合計</div>
       <div class="big" id="totalRice">白米 約 0 合</div>
       <div class="row">
         <span id="totalPeople">食べる人: 0人</span>
         <span id="totalBreakdown"></span>
       </div>
+      <div class="notvoted" id="notVoted"></div>
+      <button class="copy-btn" id="copyBtn">📋 結果をコピー（LINEなどに貼れるよ）</button>
       <p class="muted" id="lastUpdated"></p>
     </div>
 
@@ -198,8 +224,14 @@ const todayStr = () => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
 
-document.getElementById("todayLabel").textContent =
-  new Date().toLocaleDateString("ja-JP", { year: "numeric", month: "long", day: "numeric", weekday: "long" }) + " の夜ご飯";
+const parseDate = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
+const fmtDate = (d) => { const pad = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const shiftDate = (s, days) => { const d = parseDate(s); d.setDate(d.getDate() + days); return fmtDate(d); };
+const dateLabel = (s) => parseDate(s).toLocaleDateString("ja-JP", { year: "numeric", month: "long", day: "numeric", weekday: "long" });
+const relLabel = (s) => { const t = todayStr(); if (s === t) return "今日"; if (s === shiftDate(t, 1)) return "明日"; if (s === shiftDate(t, -1)) return "昨日"; return ""; };
+function updateHeader() {
+  document.getElementById("todayLabel").textContent = dateLabel(viewDate) + " の夜ご飯";
+}
 
 /* ============================================================
    状態
@@ -212,12 +244,15 @@ let familyCode = sessionStorage.getItem("family_dinner_code") || "";
 let members = [];
 let votes = {};
 let drafts = {};
+let viewDate = todayStr();
+let editingName = null;
+let savedSnapshot = {};
 
 /* ============================================================
    デモモード (localStorage)
    家族コードごとに名前空間を分ける
    ============================================================ */
-const demoKey = () => `family_dinner_demo_${familyCode || "demo"}_${todayStr()}`;
+const demoKey = () => `family_dinner_demo_${familyCode || "demo"}_${viewDate}`;
 const demoMembersKey = () => `family_dinner_demo_members_${familyCode || "demo"}`;
 
 function demoLoad() {
@@ -259,8 +294,7 @@ async function sbFetch(path, options = {}) {
   return text ? JSON.parse(text) : null;
 }
 
-async function sbLoad() {
-  const date = todayStr();
+async function sbLoad(date) {
   const code = encodeURIComponent(familyCode);
   const [memberRows, voteRows] = await Promise.all([
     sbFetch(`members?family_code=eq.${code}&select=name&order=created_at.asc`),
@@ -286,7 +320,7 @@ async function sbAddMember(name) {
 }
 
 async function sbVote(name, draft) {
-  const date = todayStr();
+  const date = viewDate;
   const code = encodeURIComponent(familyCode);
   const filter = `votes?family_code=eq.${code}&vote_date=eq.${date}&member_name=eq.${encodeURIComponent(name)}`;
   const body = {
@@ -317,19 +351,48 @@ async function sbVote(name, draft) {
   }
 }
 
+async function sbRenameMember(oldName, newName) {
+  const code = encodeURIComponent(familyCode);
+  await sbFetch(`members?family_code=eq.${code}&name=eq.${encodeURIComponent(oldName)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ name: newName })
+  });
+  await sbFetch(`votes?family_code=eq.${code}&member_name=eq.${encodeURIComponent(oldName)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ member_name: newName })
+  });
+}
+
+async function sbDeleteMember(name) {
+  const code = encodeURIComponent(familyCode);
+  await sbFetch(`votes?family_code=eq.${code}&member_name=eq.${encodeURIComponent(name)}`, { method: "DELETE" });
+  await sbFetch(`members?family_code=eq.${code}&name=eq.${encodeURIComponent(name)}`, { method: "DELETE" });
+}
+
+async function sbResetVote(name) {
+  const code = encodeURIComponent(familyCode);
+  await sbFetch(`votes?family_code=eq.${code}&vote_date=eq.${viewDate}&member_name=eq.${encodeURIComponent(name)}`, { method: "DELETE" });
+}
+
 /* ============================================================
    共通ロード / 保存
    ============================================================ */
 async function loadAll() {
-  if (DEMO) demoLoad(); else await sbLoad();
-  // ドラフトを保存済み投票（なければデフォルト）で初期化
-  drafts = {};
+  if (DEMO) demoLoad(); else await sbLoad(viewDate);
+  // ドラフトを保存済み投票（なければデフォルト）で初期化。
+  // ただし選択途中のドラフト（保存済みと違う内容）は自動更新で消さない
+  const next = {};
   members.forEach(name => {
     const v = votes[name];
-    drafts[name] = v
+    const savedDraft = v
       ? { dinner_needed: v.dinner_needed, rice_level: v.rice_level }
       : { dinner_needed: false, rice_level: "none" }; // ★デフォルトは「いらない」
+    const cur = drafts[name];
+    const wasSaved = savedSnapshot[name];
+    next[name] = (cur && wasSaved !== undefined && JSON.stringify(cur) !== wasSaved) ? cur : savedDraft;
+    savedSnapshot[name] = JSON.stringify(savedDraft);
   });
+  drafts = next;
   render();
 }
 
@@ -355,6 +418,42 @@ async function addMember(name) {
   }
 }
 
+async function renameMember(oldName, newName) {
+  if (DEMO) {
+    members = members.map(m => (m === oldName ? newName : m));
+    if (votes[oldName]) { votes[newName] = votes[oldName]; delete votes[oldName]; }
+    demoSave();
+  } else {
+    await sbRenameMember(oldName, newName);
+  }
+  if (drafts[oldName]) { drafts[newName] = drafts[oldName]; delete drafts[oldName]; }
+  if (savedSnapshot[oldName]) { savedSnapshot[newName] = savedSnapshot[oldName]; delete savedSnapshot[oldName]; }
+  await loadAll();
+}
+
+async function deleteMember(name) {
+  if (DEMO) {
+    members = members.filter(m => m !== name);
+    delete votes[name];
+    demoSave();
+  } else {
+    await sbDeleteMember(name);
+  }
+  delete drafts[name];
+  delete savedSnapshot[name];
+  await loadAll();
+}
+
+async function resetVote(name) {
+  if (DEMO) {
+    delete votes[name];
+    demoSave();
+  } else {
+    await sbResetVote(name);
+  }
+  await loadAll();
+}
+
 /* ============================================================
    描画
    ============================================================ */
@@ -374,8 +473,18 @@ function render() {
   document.getElementById("totalPeople").textContent = `食べる人: ${people}人`;
   document.getElementById("totalBreakdown").textContent =
     `少なめ ${counts.little} / 普通 ${counts.normal} / 多め ${counts.much}`;
+  document.getElementById("totalDateLabel").textContent =
+    `${parseDate(viewDate).toLocaleDateString("ja-JP", { month: "long", day: "numeric", weekday: "short" })} の合計${relLabel(viewDate) ? `（${relLabel(viewDate)}）` : ""}`;
+  const notVotedNames = members.filter(n => !votes[n]);
+  document.getElementById("notVoted").textContent =
+    members.length === 0 ? "" : (notVotedNames.length ? `まだ投票していない: ${notVotedNames.join("、")}` : "全員投票済み ✓");
   document.getElementById("lastUpdated").textContent =
     `最終更新: ${new Date().toLocaleTimeString("ja-JP")}（数秒ごとに自動更新）`;
+  updateHeader();
+  const dateInput = document.getElementById("dateInput");
+  if (dateInput && dateInput.value !== viewDate) dateInput.value = viewDate;
+  const dateHint = document.getElementById("dateHint");
+  if (dateHint) dateHint.textContent = viewDate === todayStr() ? "" : "※ 選んだ日の投票を表示中";
 
   // メンバーカード
   const list = document.getElementById("memberList");
@@ -396,6 +505,36 @@ function render() {
         ${o.label}${o.go ? `（約${o.go}合）` : ""}
       </button>`).join("");
 
+    if (editingName === name) {
+      card.innerHTML = `
+        <div class="member-head">
+          <span class="member-name">${escapeHtml(name)}</span>
+        </div>
+        <div class="label">名前を編集</div>
+        <input type="text" id="editNameInput" value="${escapeHtml(name)}">
+        <button class="primary" data-save-edit>保存する</button>
+        <div class="card-actions">
+          <button class="ghost small" data-cancel-edit>キャンセル</button>
+          <button class="danger small" data-delete-member>🗑 メンバーを削除</button>
+        </div>
+      `;
+      card.querySelector("[data-save-edit]").addEventListener("click", async () => {
+        const val = card.querySelector("#editNameInput").value.trim();
+        if (!val) { alert("名前を入力してください。"); return; }
+        if (val !== name && members.includes(val)) { alert("同じ名前のメンバーがいます。"); return; }
+        try { editingName = null; await renameMember(name, val); }
+        catch (e) { alert("保存に失敗しました。もう一度試してください。"); }
+      });
+      card.querySelector("[data-cancel-edit]").addEventListener("click", () => { editingName = null; render(); });
+      card.querySelector("[data-delete-member]").addEventListener("click", async () => {
+        if (!confirm(`${name}さんを削除しますか？これまでの投票もすべて消えます。`)) return;
+        try { editingName = null; await deleteMember(name); }
+        catch (e) { alert("削除に失敗しました。もう一度試してください。"); }
+      });
+      list.appendChild(card);
+      return;
+    }
+
     card.innerHTML = `
       <div class="member-head">
         <span class="member-name">${escapeHtml(name)}</span>
@@ -409,6 +548,10 @@ function render() {
       <div class="label rice-dim">🍚 白米の量は？</div>
       <div class="choices rice rice-dim">${riceChoices}</div>
       <button class="primary" data-vote="${escapeHtml(name)}">この内容で投票する</button>
+      <div class="card-actions">
+        <button class="ghost small" data-edit="${escapeHtml(name)}">✏️ 名前を編集</button>
+        ${saved ? `<button class="ghost small" data-reset="${escapeHtml(name)}">投票を取り消す</button>` : ""}
+      </div>
     `;
 
     card.querySelectorAll("[data-dinner]").forEach(btn => {
@@ -426,6 +569,12 @@ function render() {
       e.target.disabled = true;
       try { await saveVote(name); } catch (err) { alert("投票に失敗しました。通信を確認して、もう一度試してください。"); }
       e.target.disabled = false;
+    });
+    card.querySelector("[data-edit]").addEventListener("click", () => { editingName = name; render(); });
+    const resetBtn = card.querySelector("[data-reset]");
+    if (resetBtn) resetBtn.addEventListener("click", async () => {
+      if (!confirm(`${name}さんの投票を取り消しますか？`)) return;
+      try { await resetVote(name); } catch (err) { alert("取り消しに失敗しました。もう一度試してください。"); }
     });
 
     list.appendChild(card);
@@ -446,8 +595,8 @@ function showApp() {
     ? `<div class="demo-banner"><strong>デモモードです。</strong> Supabaseが未設定のため、投票はこの端末の中にだけ保存され、家族の他の人の画面には反映されません。本番の設定方法は README.md を見てください。</div>`
     : `<div class="live-banner"><strong>共有モードです。</strong> 家族みんなの投票が同じ画面に反映されます。</div>`;
   loadAll().catch(err => alert("読み込みに失敗しました: " + err.message));
-  // 数秒ごとのポーリングで最新化（全員の表示を統一するため）
-  setInterval(() => { loadAll().catch(() => {}); }, 5000);
+  // 数秒ごとのポーリングで最新化（全員の表示を統一するため）。編集中は止める
+  setInterval(() => { if (!editingName) loadAll().catch(() => {}); }, 5000);
 }
 
 document.getElementById("enterBtn").addEventListener("click", () => {
@@ -476,6 +625,52 @@ document.getElementById("addMemberBtn").addEventListener("click", async () => {
   err.textContent = "";
   try { await addMember(name); input.value = ""; }
   catch (e) { err.textContent = "追加に失敗しました: " + e.message; }
+});
+
+/* ============================================================
+   日付ナビ（カレンダー）
+   ============================================================ */
+function setViewDate(d) {
+  viewDate = d;
+  drafts = {};
+  savedSnapshot = {};
+  editingName = null;
+  loadAll().catch(() => alert("読み込みに失敗しました。"));
+}
+document.getElementById("prevDayBtn").addEventListener("click", () => setViewDate(shiftDate(viewDate, -1)));
+document.getElementById("nextDayBtn").addEventListener("click", () => setViewDate(shiftDate(viewDate, 1)));
+document.getElementById("todayBtn").addEventListener("click", () => setViewDate(todayStr()));
+document.getElementById("tomorrowBtn").addEventListener("click", () => setViewDate(shiftDate(todayStr(), 1)));
+document.getElementById("dateInput").addEventListener("change", (e) => { if (e.target.value) setViewDate(e.target.value); });
+
+/* ============================================================
+   結果をコピー（LINEなどに貼る用）
+   ============================================================ */
+document.getElementById("copyBtn").addEventListener("click", async (e) => {
+  const btn = e.target;
+  const eaters = members.filter(n => votes[n] && votes[n].dinner_needed);
+  const total = eaters.reduce((s, n) => s + riceGo(votes[n].rice_level), 0);
+  const notYet = members.filter(n => !votes[n]);
+  const lines = [
+    `🍚 ${dateLabel(viewDate)} の夜ご飯`,
+    `食べる人: ${eaters.length}人${eaters.length ? `（${eaters.map(n => `${n}: ${riceLabel(votes[n].rice_level)}`).join("、")}）` : ""}`,
+    `白米: 約 ${total} 合`
+  ];
+  if (notYet.length) lines.push(`まだ投票していない: ${notYet.join("、")}`);
+  const text = lines.join("\n");
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+  }
+  const orig = btn.textContent;
+  btn.textContent = "✓ コピーしました";
+  setTimeout(() => { btn.textContent = orig; }, 2000);
 });
 
 // 前回の合言葉が残っていれば自動で入る
