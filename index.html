@@ -286,18 +286,35 @@ async function sbAddMember(name) {
 }
 
 async function sbVote(name, draft) {
-  await sbFetch("votes", {
-    method: "POST",
-    headers: { "Prefer": "resolution=merge-duplicate" },
-    body: JSON.stringify({
-      family_code: familyCode,
-      vote_date: todayStr(),
-      member_name: name,
-      dinner_needed: draft.dinner_needed,
-      rice_level: draft.dinner_needed ? draft.rice_level : "none",
-      updated_at: new Date().toISOString()
-    })
+  const date = todayStr();
+  const code = encodeURIComponent(familyCode);
+  const filter = `votes?family_code=eq.${code}&vote_date=eq.${date}&member_name=eq.${encodeURIComponent(name)}`;
+  const body = {
+    dinner_needed: draft.dinner_needed,
+    rice_level: draft.dinner_needed ? draft.rice_level : "none",
+    updated_at: new Date().toISOString()
+  };
+  // まず既存の投票を更新する（再投票で重複キーエラーにならないように）
+  const updated = await sbFetch(filter, {
+    method: "PATCH",
+    headers: { "Prefer": "return=representation" },
+    body: JSON.stringify(body)
   });
+  if (Array.isArray(updated) && updated.length > 0) return;
+  // まだ投票がなければ新規作成。競合して失敗したら、もう一度更新を試す
+  try {
+    await sbFetch("votes", {
+      method: "POST",
+      headers: { "Prefer": "resolution=merge-duplicates" },
+      body: JSON.stringify({ family_code: familyCode, vote_date: date, member_name: name, ...body })
+    });
+  } catch (e) {
+    await sbFetch(filter, {
+      method: "PATCH",
+      headers: { "Prefer": "return=representation" },
+      body: JSON.stringify({ ...body, updated_at: new Date().toISOString() })
+    });
+  }
 }
 
 /* ============================================================
@@ -407,7 +424,7 @@ function render() {
     });
     card.querySelector("[data-vote]").addEventListener("click", async (e) => {
       e.target.disabled = true;
-      try { await saveVote(name); } catch (err) { alert("投票に失敗しました: " + err.message); }
+      try { await saveVote(name); } catch (err) { alert("投票に失敗しました。通信を確認して、もう一度試してください。"); }
       e.target.disabled = false;
     });
 
