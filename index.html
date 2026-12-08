@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>家族の夜ご飯投票</title>
+
+<!--
+  ============================================================
+  ★ 設定欄 ★ ここに値を入れれば本番モードで動きます
+  ------------------------------------------------------------
+  SUPABASE_URL        : SupabaseプロジェクトのURL
+                        例) "https://xxxxxxxxxxxx.supabase.co"
+  SUPABASE_ANON_KEY   : Supabaseの anon public key
+  FAMILY_CODE         : 家族だけが知っている合言葉
+                        例) "tanaka-family-2026"
+                        ※ みんなで決めた、推測されにくい言葉にしてください
+
+  どれか1つでも空のままだと「デモモード」になります。
+  デモモードでは投票はこの端末の中 (localStorage) にだけ保存され、
+  家族の他の人の画面には反映されません。
+  詳しい設定手順は README.md を見てください。
+  ============================================================
+-->
+<script>
+  const CONFIG = {
+    SUPABASE_URL: "https://auppgcjxmhalnzdtoaso.supabase.co",
+    SUPABASE_ANON_KEY: "sb_publishable_hJpGbC-A1waQfWhl7h9GLQ_tCk5wCOZ",
+    FAMILY_CODE: "hiwatashi"
+  };
+</script>
+
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    background: #fff8ee;
+    color: #333;
+    line-height: 1.5;
+  }
+  header {
+    background: #ff9f43;
+    color: #fff;
+    padding: 16px;
+    text-align: center;
+  }
+  header h1 { margin: 0; font-size: 1.4rem; }
+  header p { margin: 4px 0 0; font-size: .9rem; opacity: .95; }
+  main { max-width: 720px; margin: 0 auto; padding: 16px; }
+  .card {
+    background: #fff;
+    border: 1px solid #f0dfc8;
+    border-radius: 12px;
+    padding: 16px;
+    margin-bottom: 16px;
+    box-shadow: 0 1px 3px rgba(0,0,0,.06);
+  }
+  .demo-banner {
+    background: #fff3cd;
+    border: 1px solid #ffecb5;
+    color: #664d03;
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: .9rem;
+    margin-bottom: 16px;
+  }
+  .live-banner {
+    background: #d3f8df;
+    border: 1px solid #8ce99a;
+    color: #087f5b;
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: .9rem;
+    margin-bottom: 16px;
+  }
+  .total { text-align: center; }
+  .total .big { font-size: 2rem; font-weight: 700; color: #e8590c; }
+  .total .row { display: flex; justify-content: space-around; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  button {
+    cursor: pointer;
+    border: 1px solid #ddd;
+    background: #fff;
+    border-radius: 999px;
+    padding: 8px 14px;
+    font-size: .95rem;
+  }
+  button.selected { background: #ff9f43; color: #fff; border-color: #ff9f43; font-weight: 700; }
+  button.primary { background: #ff9f43; color: #fff; border-color: #ff9f43; font-weight: 700; width: 100%; padding: 12px; }
+  button.ghost { background: transparent; }
+  input[type="text"], input[type="password"] {
+    width: 100%;
+    padding: 12px;
+    font-size: 1rem;
+    border: 1px solid #ccc;
+    border-radius: 8px;
+    margin-bottom: 12px;
+  }
+  .member-head { display: flex; justify-content: space-between; align-items: center; }
+  .member-name { font-size: 1.1rem; font-weight: 700; }
+  .status { font-size: .8rem; color: #888; }
+  .status.voted { color: #087f5b; }
+  .choices { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+  .label { font-size: .85rem; color: #666; margin-top: 10px; }
+  .hidden { display: none !important; }
+  .error { color: #c92a2a; font-size: .9rem; min-height: 1.2em; }
+  .muted { color: #888; font-size: .85rem; text-align: center; }
+  .flex { display: flex; gap: 8px; }
+  .flex input { flex: 1; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🍚 家族の夜ご飯投票</h1>
+  <p id="todayLabel"></p>
+</header>
+
+<main>
+  <!-- 合言葉（家族コード）画面 -->
+  <section id="gate" class="card">
+    <h2>家族の合言葉を入れてね</h2>
+    <p>家族だけで使うアプリです。みんなで決めた合言葉（家族コード）を入力してください。</p>
+    <input type="password" id="familyCodeInput" placeholder="合言葉" autocomplete="off">
+    <div class="error" id="gateError"></div>
+    <button class="primary" id="enterBtn">入る</button>
+    <p class="muted">※ 合言葉はこの端末に保存され、次回からは入力なしで入れます。</p>
+  </section>
+
+  <!-- アプリ本体 -->
+  <section id="app" class="hidden">
+    <div id="modeBanner"></div>
+
+    <div class="card total">
+      <div>今日の合計</div>
+      <div class="big" id="totalRice">白米 約 0 合</div>
+      <div class="row">
+        <span id="totalPeople">食べる人: 0人</span>
+        <span id="totalBreakdown"></span>
+      </div>
+      <p class="muted" id="lastUpdated"></p>
+    </div>
+
+    <div id="memberList"></div>
+
+    <div class="card">
+      <h3>家族メンバーを追加</h3>
+      <div class="flex">
+        <input type="text" id="newMemberName" placeholder="名前（例: さむ）">
+        <button id="addMemberBtn">追加</button>
+      </div>
+      <div class="error" id="addError"></div>
+    </div>
+
+    <button class="ghost" id="logoutBtn">合言葉を入れ直す（ログアウト）</button>
+  </section>
+</main>
+
+<script>
+"use strict";
+
+/* ============================================================
+   基本定義
+   ============================================================ */
+const RICE_OPTIONS = [
+  { key: "none",   label: "なし",   go: 0   },
+  { key: "little", label: "少なめ", go: 0.5 },
+  { key: "normal", label: "普通",   go: 1.0 },
+  { key: "much",   label: "多め",   go: 1.5 }
+];
+const riceGo = (key) => (RICE_OPTIONS.find(o => o.key === key) || RICE_OPTIONS[0]).go;
+const riceLabel = (key) => (RICE_OPTIONS.find(o => o.key === key) || RICE_OPTIONS[0]).label;
+
+const isConfigured = !!(CONFIG.SUPABASE_URL && CONFIG.SUPABASE_ANON_KEY && CONFIG.FAMILY_CODE);
+const DEMO = !isConfigured;
+
+const todayStr = () => {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+
+document.getElementById("todayLabel").textContent =
+  new Date().toLocaleDateString("ja-JP", { year: "numeric", month: "long", day: "numeric", weekday: "long" }) + " の夜ご飯";
+
+/* ============================================================
+   状態
+   - members: string[]（名前の配列）
+   - votes: { [名前]: { dinner_needed: bool, rice_level: string, updated_at: string|null } }
+     投票行がないメンバーは「いらない / なし」がデフォルト
+   - drafts: 画面上で選んでいる最中の値（投票ボタンで保存）
+   ============================================================ */
+let familyCode = sessionStorage.getItem("family_dinner_code") || "";
+let members = [];
+let votes = {};
+let drafts = {};
+
+/* ============================================================
+   デモモード (localStorage)
+   家族コードごとに名前空間を分ける
+   ============================================================ */
+const demoKey = () => `family_dinner_demo_${familyCode || "demo"}_${todayStr()}`;
+const demoMembersKey = () => `family_dinner_demo_members_${familyCode || "demo"}`;
+
+function demoLoad() {
+  try {
+    members = JSON.parse(localStorage.getItem(demoMembersKey()) || "[]");
+    votes = JSON.parse(localStorage.getItem(demoKey()) || "{}");
+  } catch { members = []; votes = {}; }
+}
+function demoSave() {
+  localStorage.setItem(demoMembersKey(), JSON.stringify(members));
+  localStorage.setItem(demoKey(), JSON.stringify(votes));
+}
+
+/* ============================================================
+   Supabase モード (REST API を fetch で直接叩く。SDK不使用)
+   テーブル: members / votes （supabase.sql 参照）
+   ============================================================ */
+function sbHeaders(extra = {}) {
+  return {
+    "apikey": CONFIG.SUPABASE_ANON_KEY,
+    "Authorization": `Bearer ${CONFIG.SUPABASE_ANON_KEY}`,
+    "Content-Type": "application/json",
+    // 家族コードを RLS ポリシー側で参照できるようカスタムヘッダで送る
+    // （supabase.sql の「厳しめポリシー案」参照）
+    "x-family-code": familyCode,
+    ...extra
+  };
+}
+async function sbFetch(path, options = {}) {
+  const res = await fetch(`${CONFIG.SUPABASE_URL}/rest/v1/${path}`, {
+    ...options,
+    headers: sbHeaders(options.headers || {})
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`Supabase error ${res.status}: ${text}`);
+  }
+  const text = await res.text();
+  return text ? JSON.parse(text) : null;
+}
+
+async function sbLoad() {
+  const date = todayStr();
+  const code = encodeURIComponent(familyCode);
+  const [memberRows, voteRows] = await Promise.all([
+    sbFetch(`members?family_code=eq.${code}&select=name&order=created_at.asc`),
+    sbFetch(`votes?family_code=eq.${code}&vote_date=eq.${date}&select=member_name,dinner_needed,rice_level,updated_at`)
+  ]);
+  members = (memberRows || []).map(r => r.name);
+  votes = {};
+  (voteRows || []).forEach(r => {
+    votes[r.member_name] = {
+      dinner_needed: !!r.dinner_needed,
+      rice_level: r.rice_level || "none",
+      updated_at: r.updated_at || null
+    };
+  });
+}
+
+async function sbAddMember(name) {
+  await sbFetch("members", {
+    method: "POST",
+    headers: { "Prefer": "resolution=ignore-duplicates" },
+    body: JSON.stringify({ family_code: familyCode, name })
+  });
+}
+
+async function sbVote(name, draft) {
+  await sbFetch("votes", {
+    method: "POST",
+    headers: { "Prefer": "resolution=merge-duplicate" },
+    body: JSON.stringify({
+      family_code: familyCode,
+      vote_date: todayStr(),
+      member_name: name,
+      dinner_needed: draft.dinner_needed,
+      rice_level: draft.dinner_needed ? draft.rice_level : "none",
+      updated_at: new Date().toISOString()
+    })
+  });
+}
+
+/* ============================================================
+   共通ロード / 保存
+   ============================================================ */
+async function loadAll() {
+  if (DEMO) demoLoad(); else await sbLoad();
+  // ドラフトを保存済み投票（なければデフォルト）で初期化
+  drafts = {};
+  members.forEach(name => {
+    const v = votes[name];
+    drafts[name] = v
+      ? { dinner_needed: v.dinner_needed, rice_level: v.rice_level }
+      : { dinner_needed: false, rice_level: "none" }; // ★デフォルトは「いらない」
+  });
+  render();
+}
+
+async function saveVote(name) {
+  const draft = drafts[name];
+  if (DEMO) {
+    votes[name] = { ...draft, rice_level: draft.dinner_needed ? draft.rice_level : "none", updated_at: new Date().toISOString() };
+    demoSave();
+    render();
+  } else {
+    await sbVote(name, draft);
+    await loadAll();
+  }
+}
+
+async function addMember(name) {
+  if (DEMO) {
+    if (!members.includes(name)) { members.push(name); demoSave(); }
+    await loadAll();
+  } else {
+    await sbAddMember(name);
+    await loadAll();
+  }
+}
+
+/* ============================================================
+   描画
+   ============================================================ */
+function render() {
+  // 合計
+  let people = 0, totalGo = 0;
+  const counts = { little: 0, normal: 0, much: 0 };
+  members.forEach(name => {
+    const v = votes[name];
+    if (v && v.dinner_needed) {
+      people++;
+      totalGo += riceGo(v.rice_level);
+      if (counts[v.rice_level] !== undefined) counts[v.rice_level]++;
+    }
+  });
+  document.getElementById("totalRice").textContent = `白米 約 ${totalGo} 合`;
+  document.getElementById("totalPeople").textContent = `食べる人: ${people}人`;
+  document.getElementById("totalBreakdown").textContent =
+    `少なめ ${counts.little} / 普通 ${counts.normal} / 多め ${counts.much}`;
+  document.getElementById("lastUpdated").textContent =
+    `最終更新: ${new Date().toLocaleTimeString("ja-JP")}（数秒ごとに自動更新）`;
+
+  // メンバーカード
+  const list = document.getElementById("memberList");
+  list.innerHTML = "";
+  if (members.length === 0) {
+    list.innerHTML = `<div class="card"><p>まだメンバーがいません。下の「家族メンバーを追加」から名前を入れてください。</p></div>`;
+    return;
+  }
+  members.forEach(name => {
+    const draft = drafts[name] || { dinner_needed: false, rice_level: "none" };
+    const saved = votes[name];
+    const card = document.createElement("div");
+    card.className = "card";
+
+    const riceChoices = RICE_OPTIONS.map(o => `
+      <button data-rice="${o.key}" class="${draft.rice_level === o.key ? "selected" : ""}"
+        ${draft.dinner_needed ? "" : "disabled style='opacity:.4'"}>
+        ${o.label}${o.go ? `（約${o.go}合）` : ""}
+      </button>`).join("");
+
+    card.innerHTML = `
+      <div class="member-head">
+        <span class="member-name">${escapeHtml(name)}</span>
+        <span class="status ${saved ? "voted" : ""}">${saved ? "投票済み" : "未投票（デフォルト: いらない）"}</span>
+      </div>
+      <div class="label">夜ご飯</div>
+      <div class="choices">
+        <button data-dinner="false" class="${!draft.dinner_needed ? "selected" : ""}">いらない</button>
+        <button data-dinner="true" class="${draft.dinner_needed ? "selected" : ""}">いる</button>
+      </div>
+      <div class="label">白米の量</div>
+      <div class="choices">${riceChoices}</div>
+      <button class="primary" data-vote="${escapeHtml(name)}">この内容で投票する</button>
+    `;
+
+    card.querySelectorAll("[data-dinner]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        draft.dinner_needed = btn.dataset.dinner === "true";
+        if (!draft.dinner_needed) draft.rice_level = "none";
+        else if (draft.rice_level === "none") draft.rice_level = "normal";
+        render();
+      });
+    });
+    card.querySelectorAll("[data-rice]").forEach(btn => {
+      btn.addEventListener("click", () => { draft.rice_level = btn.dataset.rice; render(); });
+    });
+    card.querySelector("[data-vote]").addEventListener("click", async (e) => {
+      e.target.disabled = true;
+      try { await saveVote(name); } catch (err) { alert("投票に失敗しました: " + err.message); }
+      e.target.disabled = false;
+    });
+
+    list.appendChild(card);
+  });
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+/* ============================================================
+   合言葉ゲート
+   ============================================================ */
+function showApp() {
+  document.getElementById("gate").classList.add("hidden");
+  document.getElementById("app").classList.remove("hidden");
+  document.getElementById("modeBanner").innerHTML = DEMO
+    ? `<div class="demo-banner"><strong>デモモードです。</strong> Supabaseが未設定のため、投票はこの端末の中にだけ保存され、家族の他の人の画面には反映されません。本番の設定方法は README.md を見てください。</div>`
+    : `<div class="live-banner"><strong>共有モードです。</strong> 家族みんなの投票が同じ画面に反映されます。</div>`;
+  loadAll().catch(err => alert("読み込みに失敗しました: " + err.message));
+  // 数秒ごとのポーリングで最新化（全員の表示を統一するため）
+  setInterval(() => { loadAll().catch(() => {}); }, 5000);
+}
+
+document.getElementById("enterBtn").addEventListener("click", () => {
+  const input = document.getElementById("familyCodeInput").value.trim();
+  const err = document.getElementById("gateError");
+  if (!input) { err.textContent = "合言葉を入力してください。"; return; }
+  // 本番モードでは設定した家族コードと一致した場合だけ入れる
+  // デモモードでは、入れた合言葉を保存用キーとして使う
+  if (!DEMO && input !== CONFIG.FAMILY_CODE) { err.textContent = "合言葉が違います。"; return; }
+  familyCode = input;
+  sessionStorage.setItem("family_dinner_code", familyCode);
+  err.textContent = "";
+  showApp();
+});
+
+document.getElementById("logoutBtn").addEventListener("click", () => {
+  sessionStorage.removeItem("family_dinner_code");
+  location.reload();
+});
+
+document.getElementById("addMemberBtn").addEventListener("click", async () => {
+  const input = document.getElementById("newMemberName");
+  const err = document.getElementById("addError");
+  const name = input.value.trim();
+  if (!name) { err.textContent = "名前を入力してください。"; return; }
+  err.textContent = "";
+  try { await addMember(name); input.value = ""; }
+  catch (e) { err.textContent = "追加に失敗しました: " + e.message; }
+});
+
+// 前回の合言葉が残っていれば自動で入る
+if (familyCode && (DEMO || familyCode === CONFIG.FAMILY_CODE)) {
+  showApp();
+}
+</script>
+</body>
+</html>
