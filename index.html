@@ -74,20 +74,26 @@
     font-size: .9rem;
     margin-bottom: 16px;
   }
-  .total { text-align: center; }
+  .total { text-align: center; position: sticky; top: 8px; z-index: 10; box-shadow: 0 4px 14px rgba(0,0,0,.12); }
   .total .big { font-size: 2rem; font-weight: 700; color: #e8590c; }
   .total .row { display: flex; justify-content: space-around; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
   button {
     cursor: pointer;
-    border: 1px solid #ddd;
+    border: 2px solid #ddd;
     background: #fff;
     border-radius: 999px;
     padding: 8px 14px;
     font-size: .95rem;
+    min-height: 48px;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
   }
-  button.selected { background: #ff9f43; color: #fff; border-color: #ff9f43; font-weight: 700; }
-  button.primary { background: #ff9f43; color: #fff; border-color: #ff9f43; font-weight: 700; width: 100%; padding: 12px; }
-  button.ghost { background: transparent; }
+  button:active { transform: scale(.97); }
+  button.selected { background: #ff9f43; color: #fff; border-color: #ff9f43; font-weight: 700; box-shadow: 0 2px 8px rgba(255,159,67,.5); }
+  button.selected::before { content: "✓ "; }
+  button.primary { background: #ff9f43; color: #fff; border-color: #ff9f43; font-weight: 700; width: 100%; padding: 14px; font-size: 1.1rem; min-height: 56px; margin-top: 14px; }
+  button.primary::before { content: none; }
+  button.ghost { background: transparent; min-height: 44px; }
   input[type="text"], input[type="password"] {
     width: 100%;
     padding: 12px;
@@ -96,12 +102,24 @@
     border-radius: 8px;
     margin-bottom: 12px;
   }
-  .member-head { display: flex; justify-content: space-between; align-items: center; }
-  .member-name { font-size: 1.1rem; font-weight: 700; }
-  .status { font-size: .8rem; color: #888; }
-  .status.voted { color: #087f5b; }
+  .member-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .member-name { font-size: 1.3rem; font-weight: 700; }
+  .status { font-size: .8rem; color: #888; background: #f1f3f5; border-radius: 999px; padding: 4px 10px; white-space: nowrap; }
+  .status.voted { color: #087f5b; background: #d3f8df; font-weight: 700; }
   .choices { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
-  .label { font-size: .85rem; color: #666; margin-top: 10px; }
+  .choices.dinner { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .choices.dinner button { font-size: 1.15rem; font-weight: 600; min-height: 60px; border-radius: 16px; }
+  .choices.rice { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .choices.rice button { font-size: 1.05rem; font-weight: 600; min-height: 56px; border-radius: 16px; padding: 10px 6px; }
+  .member:not(.is-needed) .rice-dim { opacity: .4; }
+  .member:not(.is-needed) .choices.rice button { pointer-events: none; }
+  .label { font-size: .95rem; font-weight: 600; color: #666; margin-top: 14px; }
+  @media (max-width: 480px) {
+    main { padding: 12px; }
+    .card { padding: 14px; }
+    header h1 { font-size: 1.25rem; }
+    .total .big { font-size: 1.7rem; }
+  }
   .hidden { display: none !important; }
   .error { color: #c92a2a; font-size: .9rem; min-height: 1.2em; }
   .muted { color: #888; font-size: .85rem; text-align: center; }
@@ -353,7 +371,7 @@ function render() {
     const draft = drafts[name] || { dinner_needed: false, rice_level: "none" };
     const saved = votes[name];
     const card = document.createElement("div");
-    card.className = "card";
+    card.className = "card member" + (draft.dinner_needed ? " is-needed" : "");
 
     const riceChoices = RICE_OPTIONS.map(o => `
       <button data-rice="${o.key}" class="${draft.rice_level === o.key ? "selected" : ""}"
@@ -366,13 +384,13 @@ function render() {
         <span class="member-name">${escapeHtml(name)}</span>
         <span class="status ${saved ? "voted" : ""}">${saved ? "投票済み" : "未投票（デフォルト: いらない）"}</span>
       </div>
-      <div class="label">夜ご飯</div>
-      <div class="choices">
-        <button data-dinner="false" class="${!draft.dinner_needed ? "selected" : ""}">いらない</button>
-        <button data-dinner="true" class="${draft.dinner_needed ? "selected" : ""}">いる</button>
+      <div class="label">🍽️ 夜ご飯は？</div>
+      <div class="choices dinner">
+        <button data-dinner="false" class="${!draft.dinner_needed ? "selected" : ""}">🙅 いらない</button>
+        <button data-dinner="true" class="${draft.dinner_needed ? "selected" : ""}">🙋 いる</button>
       </div>
-      <div class="label">白米の量</div>
-      <div class="choices">${riceChoices}</div>
+      <div class="label rice-dim">🍚 白米の量は？</div>
+      <div class="choices rice rice-dim">${riceChoices}</div>
       <button class="primary" data-vote="${escapeHtml(name)}">この内容で投票する</button>
     `;
 
